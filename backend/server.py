@@ -67,7 +67,7 @@ ALLOW_DEMO_DATA = os.getenv("ALLOW_DEMO_DATA", "").strip().lower() in ("1", "tru
 EMERGENT_LLM_KEY = os.getenv("EMERGENT_LLM_KEY", "")
 # Optional Google AI Studio (Gemini) vision — free tier keys from aistudio.google.com
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "")
-GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-3.5-flash")
+GEMINI_VISION_MODEL = os.getenv("GEMINI_VISION_MODEL", "gemini-3.8-flash")
 # Optional OpenAI-compatible fallback (OPENAI_API_KEY / OPENAI_BASE_URL / OPENAI_VISION_MODEL)
 OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "")
 OPENAI_BASE_URL = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1")

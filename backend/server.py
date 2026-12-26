@@ -1401,6 +1401,16 @@ async def _analyze_with_openai_vision(system_prompt: str, user_text: str, image_
         for m in known_free_vision_models:
             if m not in model_candidates:
                 model_candidates.append(m)
+    elif "groq.com" in OPENAI_BASE_URL:
+        # Groq's free tier rotates which vision model is busiest; try the known
+        # vision-capable models in order instead of failing on the first.
+        known_groq_vision_models = [
+            "meta-llama/llama-4-scout-17b-16e-instruct",
+            "meta-llama/llama-4-maverick-17b-128e-instruct",
+        ]
+        for m in known_groq_vision_models:
+            if m not in model_candidates:
+                model_candidates.append(m)
     model_candidates = model_candidates[:3]
 
     last_error = None

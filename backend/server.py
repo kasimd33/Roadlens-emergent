@@ -1311,8 +1311,12 @@ async def _analyze_with_gemini_vision(system_prompt: str, user_text: str, image_
     # limits reset within ~60s, so a patient retry often succeeds).
     data = None
     last_error: Optional[str] = None
-    async with httpx.AsyncClient(timeout=90.0) as http_client:
-        for attempt in range(4):
+    # Fail over to the fallback provider fast: with 4 retries and 5-20s backoffs a
+    # Gemini outage held requests open 60s+ before the fallback even started, and the
+    # frontend had already given up. Two quick retries (3s/6s) cover transient blips
+    # without burning the request budget; persistent 503/429s bail out to OpenAI.
+    async with httpx.AsyncClient(timeout=45.0) as http_client:
+        for attempt in range(3):
             resp = await http_client.post(
                 url,
                 json=payload,
@@ -1324,12 +1328,12 @@ async def _analyze_with_gemini_vision(system_prompt: str, user_text: str, image_
                 break
             detail = (resp.text or "").strip()[:200]
             last_error = f"HTTP {resp.status_code}: {detail}" if detail else f"HTTP {resp.status_code}"
-            if resp.status_code in (429, 500, 502, 503) and attempt < 3:
-                wait = 5.0 * (attempt + 1)
+            if resp.status_code in (429, 500, 502, 503) and attempt < 2:
+                wait = 3.0 * (attempt + 1)
                 retry_after = resp.headers.get("retry-after")
                 if retry_after:
                     try:
-                        wait = min(max(float(retry_after), 5.0), 20.0)
+                        wait = min(max(float(retry_after), 3.0), 8.0)
                     except ValueError:
                         pass
                 await asyncio.sleep(wait)
@@ -1375,7 +1379,10 @@ async def _analyze_with_openai_vision(system_prompt: str, user_text: str, image_
         "Authorization": f"Bearer {OPENAI_API_KEY}",
         "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient(timeout=40.0) as http_client:
+    # 30s timeout + one retry: the previous 40s x 2 meant a slow/dead fallback
+    # model held failed requests open for 80s+ on top of the Gemini retries,
+    # pushing total analysis time past what the frontend waits for.
+    async with httpx.AsyncClient(timeout=30.0) as http_client:
         # Free-tier OpenAI-compatible providers (e.g. Groq) throttle occasionally —
         # one patient retry covers transient 429s without slow failures.
         data = None
@@ -1385,7 +1392,7 @@ async def _analyze_with_openai_vision(system_prompt: str, user_text: str, image_
                 data = resp.json()
                 break
             if resp.status_code in (429, 500, 502, 503) and attempt == 0:
-                await asyncio.sleep(5.0)
+                await asyncio.sleep(3.0)
                 continue
             resp.raise_for_status()
         if data is None:

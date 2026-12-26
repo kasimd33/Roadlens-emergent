@@ -1355,58 +1355,83 @@ async def _analyze_with_gemini_vision(system_prompt: str, user_text: str, image_
 async def _analyze_with_openai_vision(system_prompt: str, user_text: str, image_b64: str) -> Optional[Dict[str, Any]]:
     """Vision analysis via an OpenAI-compatible chat completions API."""
     url = f"{OPENAI_BASE_URL.rstrip('/')}/chat/completions"
-    payload = {
-        "model": OPENAI_VISION_MODEL,
-        "messages": [
-            {"role": "system", "content": system_prompt},
-            {
-                "role": "user",
-                "content": [
-                    {"type": "text", "text": user_text},
-                    {
-                        "type": "image_url",
-                        "image_url": {
-                            "url": f"data:image/jpeg;base64,{image_b64}",
+
+    def _payload(model: str) -> Dict[str, Any]:
+        return {
+            "model": model,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": user_text},
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": f"data:image/jpeg;base64,{image_b64}",
+                            },
                         },
-                    },
-                ],
-            },
-        ],
-        "max_tokens": 2500,  # reasoning models (e.g. nemotron VL) need headroom for thinking + JSON
-        "temperature": 0.1,
-    }
+                    ],
+                },
+            ],
+            "max_tokens": 2500,  # reasoning models (e.g. nemotron VL) need headroom for thinking + JSON
+            "temperature": 0.1,
+        }
+
     headers = {
         "Authorization": f"Bearer {OPENAI_API_KEY}",
         "Content-Type": "application/json",
     }
-    # 30s timeout + one retry: the previous 40s x 2 meant a slow/dead fallback
-    # model held failed requests open for 80s+ on top of the Gemini retries,
-    # pushing total analysis time past what the frontend waits for.
-    async with httpx.AsyncClient(timeout=30.0) as http_client:
-        # Free-tier OpenAI-compatible providers (e.g. Groq) throttle occasionally —
-        # one patient retry covers transient 429s without slow failures.
-        data = None
-        for attempt in range(2):
-            resp = await http_client.post(url, json=payload, headers=headers)
-            if resp.status_code == 200:
-                data = resp.json()
+
+    # Free shared models flap in and out of availability (429 rate-limits upstream,
+    # 503 provider downtime) several times a day. Instead of failing the user's
+    # inspection and waiting for a manual env change, walk a candidate list: the
+    # configured model first, then the other current free vision models on the
+    # provider. Capped at 3 models with 25s timeouts so a total outage still fails
+    # inside ~75s instead of hanging past the frontend's patience.
+    model_candidates = [m.strip() for m in OPENAI_VISION_MODEL.split(",") if m.strip()]
+    if "openrouter.ai" in OPENAI_BASE_URL:
+        known_free_vision_models = [
+            "google/gemma-4-26b-a4b-it:free",
+            "google/gemma-4-31b-it:free",
+            "particle-ai/particle-1:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+        ]
+        for m in known_free_vision_models:
+            if m not in model_candidates:
+                model_candidates.append(m)
+    model_candidates = model_candidates[:3]
+
+    last_error = None
+    async with httpx.AsyncClient(timeout=25.0) as http_client:
+        for model in model_candidates:
+            for attempt in range(2):
+                try:
+                    resp = await http_client.post(url, json=_payload(model), headers=headers)
+                except httpx.TimeoutException as e:
+                    # Model too slow to answer in time — try the next candidate.
+                    last_error = f"{model}: timed out"
+                    break
+                if resp.status_code == 200:
+                    data = resp.json()
+                    content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
+                    cleaned = re.sub(r"^\s*```(?:json)?\s*", "", (content or "").strip())
+                    cleaned = re.sub(r"\s*```\s*$", "", cleaned).strip()
+                    return json.loads(cleaned)
+                # Transient provider hiccup — one patient retry covers it.
+                if resp.status_code in (429, 500, 502, 503) and attempt == 0:
+                    await asyncio.sleep(3.0)
+                    continue
+                # Surface the provider's error body (bad model slug, payload rejection,
+                # quota message...) instead of a bare "400 Bad Request" with no clue.
+                detail = (resp.text or "").strip()[:300]
+                last_error = (
+                    f"{model}: HTTP {resp.status_code}" + (f": {detail}" if detail else "")
+                )
                 break
-            if resp.status_code in (429, 500, 502, 503) and attempt == 0:
-                await asyncio.sleep(3.0)
-                continue
-            # Surface the provider's error body (bad model slug, payload rejection,
-            # quota message...) instead of a bare "400 Bad Request" with no clue.
-            detail = (resp.text or "").strip()[:300]
-            raise RuntimeError(
-                f"OpenAI-compatible vision API returned HTTP {resp.status_code}"
-                + (f": {detail}" if detail else "")
-            )
-        if data is None:
-            raise RuntimeError(f"OpenAI-compatible vision API returned HTTP {resp.status_code}")
-    content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")
-    cleaned = re.sub(r"^\s*```(?:json)?\s*", "", (content or "").strip())
-    cleaned = re.sub(r"\s*```\s*$", "", cleaned).strip()
-    return json.loads(cleaned)
+
+    raise RuntimeError(f"OpenAI-compatible vision API failed - {last_error}")
 
 
 @api_router.post("/inspections/analyze", response_model=InspectionResult)

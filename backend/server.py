@@ -1394,7 +1394,13 @@ async def _analyze_with_openai_vision(system_prompt: str, user_text: str, image_
             if resp.status_code in (429, 500, 502, 503) and attempt == 0:
                 await asyncio.sleep(3.0)
                 continue
-            resp.raise_for_status()
+            # Surface the provider's error body (bad model slug, payload rejection,
+            # quota message...) instead of a bare "400 Bad Request" with no clue.
+            detail = (resp.text or "").strip()[:300]
+            raise RuntimeError(
+                f"OpenAI-compatible vision API returned HTTP {resp.status_code}"
+                + (f": {detail}" if detail else "")
+            )
         if data is None:
             raise RuntimeError(f"OpenAI-compatible vision API returned HTTP {resp.status_code}")
     content = (data.get("choices") or [{}])[0].get("message", {}).get("content", "")

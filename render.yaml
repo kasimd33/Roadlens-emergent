@@ -20,12 +20,12 @@ services:
       - key: ALLOW_DEMO_DATA
         value: "true"        # seed demo users + Ballari divisions; set false for real production
       - key: OPENAI_API_KEY
-        sync: false          # Groq key (gsk_... — recommended free primary), OpenAI (sk-...), or OpenRouter (sk-or-v1-...)
+        sync: false          # Mistral key (recommended free vision primary), OpenAI (sk-...), or OpenRouter (sk-or-v1-...)
       - key: OPENAI_BASE_URL
-        value: https://api.groq.com/openai/v1   # Groq (free, ~14k req/day); alt: https://api.openai.com/v1 or https://openrouter.ai/api/v1
+        value: https://api.mistral.ai/v1   # alt: https://openrouter.ai/api/v1 or https://api.openai.com/v1 (Groq has no vision models anymore)
       - key: OPENAI_VISION_MODEL
-        value: meta-llama/llama-4-scout-17b-16e-instruct   # Groq vision; gpt-4o-mini for OpenAI; *:free slugs for OpenRouter
+        value: pixtral-12b-240910   # Mistral vision; gpt-4o-mini for OpenAI; *:free slugs for OpenRouter
       - key: VISION_PROVIDER_ORDER
-        value: openai,gemini # Groq/OpenAI-compatible primary, Gemini free tier as fallback
+        value: openai,gemini # Mistral/OpenAI-compatible primary, Gemini free tier as fallback
       - key: PYTHON_VERSION
         value: 3.11.7

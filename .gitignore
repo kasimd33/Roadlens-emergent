@@ -86,3 +86,11 @@ android-sdk/
 credentials.json
 *.key
 .credentials
+
+# Runtime logs
+tfrontend_log.txt
+frontend_log.txt
+backend/backend.log
+backend/backend_run.log
+backend_log.txt
+*.log

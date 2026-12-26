@@ -20,10 +20,12 @@ services:
       - key: ALLOW_DEMO_DATA
         value: "true"        # seed demo users + Ballari divisions; set false for real production
       - key: OPENAI_API_KEY
-        sync: false          # OpenRouter free key (sk-or-v1-...) — fallback vision provider
+        sync: false          # OpenAI key (sk-...) or OpenRouter key (sk-or-v1-...)
       - key: OPENAI_BASE_URL
-        value: https://openrouter.ai/api/v1
+        value: https://api.openai.com/v1   # set to https://openrouter.ai/api/v1 for OpenRouter keys
       - key: OPENAI_VISION_MODEL
-        value: nvidia/nemotron-3.5-super-vl:free
+        value: gpt-4o-mini   # e.g. nvidia/nemotron-3.5-super-vl:free for OpenRouter
+      - key: VISION_PROVIDER_ORDER
+        value: gemini,openai # set to openai,gemini to make OpenAI the primary vision provider
       - key: PYTHON_VERSION
         value: 3.11.7

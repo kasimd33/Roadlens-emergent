@@ -1497,63 +1497,55 @@ async def analyze_road_damage(
             logger.warning(f"GPT-5.4 Vision call failed: {e}")
             vision_provider_errors.append(f"Emergent LLM: {e}")
             ai_data = None
-    if GEMINI_API_KEY and not ai_data:
+    # Provider order is configurable: VISION_PROVIDER_ORDER="openai,gemini" makes a
+    # paid OpenAI key the primary (e.g. to stop burning free Gemini quota) with
+    # Gemini as fallback. Default keeps the historical gemini-first behaviour.
+    requested_order = [
+        p.strip().lower() for p in os.getenv("VISION_PROVIDER_ORDER", "").split(",") if p.strip()
+    ]
+    provider_order = requested_order + [p for p in ("gemini", "openai") if p not in requested_order]
+
+    async def _image_b64_for_provider() -> str:
+        clean_b64 = None
+        if image_base64:
+            clean_b64 = image_base64
+            if "," in clean_b64:
+                clean_b64 = clean_b64.split(",")[1]
+        elif image_url:
+            # Download the remote image and convert to base64 so the model can actually see it
+            async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as http_client:
+                img_resp = await http_client.get(image_url)
+                img_resp.raise_for_status()
+                clean_b64 = base64.b64encode(img_resp.content).decode("utf-8")
+        if not clean_b64:
+            raise ValueError("No decodable image content available for analysis")
+        return clean_b64
+
+    for provider in provider_order:
+        if ai_data:
+            break
         try:
-            clean_b64 = None
-            if image_base64:
-                clean_b64 = image_base64
-                if "," in clean_b64:
-                    clean_b64 = clean_b64.split(",")[1]
-            elif image_url:
-                # Download the remote image and convert to base64 so the model can actually see it
-                async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as http_client:
-                    img_resp = await http_client.get(image_url)
-                    img_resp.raise_for_status()
-                    clean_b64 = base64.b64encode(img_resp.content).decode("utf-8")
-
-            if not clean_b64:
-                raise ValueError("No decodable image content available for analysis")
-
-            ai_data = await _analyze_with_gemini_vision(
-                system_prompt,
-                "Analyze this road surface image for damage, severity, bounding box, and repair recommendation.",
-                clean_b64,
-            )
-            logger.info(
-                f"Gemini Vision parsed result: {ai_data.get('damage_type')}, severity={ai_data.get('severity')}"
-            )
+            if provider == "openai" and OPENAI_API_KEY:
+                ai_data = await _analyze_with_openai_vision(
+                    system_prompt,
+                    "Analyze this road surface image for damage, severity, bounding box, and repair recommendation.",
+                    await _image_b64_for_provider(),
+                )
+                logger.info(
+                    f"Vision parsed result: {ai_data.get('damage_type')}, severity={ai_data.get('severity')}"
+                )
+            elif provider == "gemini" and GEMINI_API_KEY:
+                ai_data = await _analyze_with_gemini_vision(
+                    system_prompt,
+                    "Analyze this road surface image for damage, severity, bounding box, and repair recommendation.",
+                    await _image_b64_for_provider(),
+                )
+                logger.info(
+                    f"Gemini Vision parsed result: {ai_data.get('damage_type')}, severity={ai_data.get('severity')}"
+                )
         except Exception as e:
-            logger.warning(f"Gemini vision call failed: {e}")
-            vision_provider_errors.append(f"Gemini: {e}")
-            ai_data = None
-    if OPENAI_API_KEY and not ai_data:
-        try:
-            clean_b64 = None
-            if image_base64:
-                clean_b64 = image_base64
-                if "," in clean_b64:
-                    clean_b64 = clean_b64.split(",")[1]
-            elif image_url:
-                # Download the remote image and convert to base64 so the model can actually see it
-                async with httpx.AsyncClient(timeout=25.0, follow_redirects=True) as http_client:
-                    img_resp = await http_client.get(image_url)
-                    img_resp.raise_for_status()
-                    clean_b64 = base64.b64encode(img_resp.content).decode("utf-8")
-
-            if not clean_b64:
-                raise ValueError("No decodable image content available for analysis")
-
-            ai_data = await _analyze_with_openai_vision(
-                system_prompt,
-                "Analyze this road surface image for damage, severity, bounding box, and repair recommendation.",
-                clean_b64,
-            )
-            logger.info(
-                f"Vision parsed result: {ai_data.get('damage_type')}, severity={ai_data.get('severity')}"
-            )
-        except Exception as e:
-            logger.warning(f"OpenAI vision call failed: {e}")
-            vision_provider_errors.append(f"OpenAI: {e}")
+            logger.warning(f"{provider} vision call failed: {e}")
+            vision_provider_errors.append(f"{'OpenAI' if provider == 'openai' else 'Gemini'}: {e}")
             ai_data = None
 
     # NO fabricated detections. If the AI could not analyze the image, fail honestly -
